@@ -16,11 +16,11 @@ interface TopBarProps {
 }
 
 const SECTION_LABELS: Record<NavSection, string> = {
-  tasks: 'Master Task List',
+  tasks: 'Checklist',
   summary: 'Executive Summary',
-  vault: 'Secure Document Vault',
-  sharing: 'Shared Access & Collaborators',
-  consultant: 'AI Estate Consultant',
+  vault: 'Document Vault',
+  sharing: 'Shared Access',
+  consultant: 'AI Consultant',
 };
 
 export function TopBar({
@@ -37,19 +37,19 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <div className="shrink-0 bg-[#FBF9F4] border-b border-[#E4DFD3]">
-      <header className="px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4 lg:gap-8">
-        {/* Zone 1: Context / Breadcrumb */}
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="font-display text-base sm:text-lg font-semibold text-[#1C2420] truncate max-w-[200px] sm:max-w-[260px]">
-            {estate.title}
-          </span>
-          <span className="text-[#78827B]" aria-hidden="true">/</span>
-          <span className="text-sm text-[#4F5B54] whitespace-nowrap truncate">
+      <header className="px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4 lg:gap-8">
+        {/* Zone 1: Clear Current Page & Estate Name */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <h2 className="font-display text-lg font-semibold text-[#1C2420] whitespace-nowrap shrink-0">
             {SECTION_LABELS[activeNav]}
+          </h2>
+          <span className="text-[#9BA39D]" aria-hidden="true">·</span>
+          <span className="text-sm text-[#56635C] truncate max-w-[180px] sm:max-w-[260px]">
+            {estate.title}
           </span>
         </div>
 
-        {/* Zone 2: Active Stage Control */}
+        {/* Zone 2: Active Estate Phase */}
         <div
           data-tour="stage-switcher"
           className="flex items-center gap-1 p-1 bg-[#EFE9DC] rounded-lg border border-[#E4DFD3]"
@@ -62,7 +62,7 @@ export function TopBar({
                 type="button"
                 disabled={!isOwner}
                 onClick={() => isOwner && onChangeStage(stage)}
-                title={isOwner ? `Switch estate stage to ${stage}` : `Active stage: ${estate.activeStage}`}
+                title={isOwner ? `Switch estate phase to ${stage}` : `Current phase: ${estate.activeStage}`}
                 className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-white text-[#1B4332] border border-[#E4DFD3]'
@@ -75,28 +75,28 @@ export function TopBar({
           })}
         </div>
 
-        {/* Zone 3: Global Primary Action */}
+        {/* Zone 3: Single Primary Global Action */}
         <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
             data-tour="export-report"
             onClick={onOpenExportModal}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#1B4332] hover:bg-[#255742] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#1C2420] bg-white hover:bg-[#F4EFE4] border border-[#E4DFD3] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <FileDown className="w-4 h-4" />
+            <FileDown className="w-4 h-4 text-[#1B4332]" />
             Export Report
           </button>
         </div>
       </header>
 
-      {/* In-App Upcoming Reminder Alert Fallback */}
+      {/* Upcoming Reminder Alert */}
       {dueReminders.length > 0 && (
-        <div className="px-4 sm:px-6 py-2.5 bg-[#FEF7EC] border-t border-[#F3DFC1] flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-2 bg-[#FEF7EC] border-t border-[#F3DFC1] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <BellRing className="w-4 h-4 text-[#B45309] shrink-0" />
             <div className="text-xs text-[#7C3A06] flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="font-semibold">
-                {dueReminders.length} Upcoming Reminder{dueReminders.length > 1 ? 's' : ''}:
+                {dueReminders.length} Reminder{dueReminders.length > 1 ? 's' : ''}:
               </span>
               {dueReminders.slice(0, 2).map((t, idx) => (
                 <span key={t.id} className="inline-flex items-center gap-1.5">

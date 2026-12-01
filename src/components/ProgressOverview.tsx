@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { AlertCircle, CheckCircle2, Clock, ListTodo } from 'lucide-react';
 import type { TaskStatusBucket, TaskStatusFilter } from '../types/estate';
+
+export type SimpleChecklistFilter = TaskStatusFilter | 'high_priority';
 
 interface ProgressOverviewProps {
   totalCount: number;
@@ -8,8 +9,9 @@ interface ProgressOverviewProps {
   pastDueCount: number;
   upcomingCount: number;
   outstandingCount: number;
-  activeStatusFilter: TaskStatusFilter;
-  onSelectStatusFilter: (status: TaskStatusFilter) => void;
+  highPriorityCount?: number;
+  activeFilter: SimpleChecklistFilter;
+  onSelectFilter: (filter: SimpleChecklistFilter) => void;
   isDraggingTask?: boolean;
   canEdit?: boolean;
   onDropStatus?: (status: TaskStatusBucket) => void;
@@ -20,9 +22,9 @@ export function ProgressOverview({
   completedCount,
   pastDueCount,
   upcomingCount,
-  outstandingCount,
-  activeStatusFilter,
-  onSelectStatusFilter,
+  highPriorityCount = 0,
+  activeFilter,
+  onSelectFilter,
   isDraggingTask = false,
   canEdit = false,
   onDropStatus,
@@ -30,124 +32,118 @@ export function ProgressOverview({
   const [dragOverStatus, setDragOverStatus] = useState<TaskStatusBucket | null>(null);
   const pct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
 
-  const counters: Array<{
-    id: TaskStatusBucket;
+  const filterTabs: Array<{
+    id: SimpleChecklistFilter;
+    dropBucket?: TaskStatusBucket;
     label: string;
     count: number;
-    icon: typeof AlertCircle;
-    activeClass: string;
-    textColor: string;
+    toneClass?: string;
   }> = [
+    { id: 'all', label: 'All Tasks', count: totalCount },
+    {
+      id: 'high_priority',
+      label: 'High Priority',
+      count: highPriorityCount,
+      toneClass: highPriorityCount > 0 ? 'text-[#B42318]' : undefined,
+    },
     {
       id: 'past_due',
+      dropBucket: 'past_due',
       label: 'Past Due',
       count: pastDueCount,
-      icon: AlertCircle,
-      activeClass: 'bg-[#FEF3F2] border-[#FECDCA] text-[#B42318]',
-      textColor: 'text-[#B42318]',
+      toneClass: pastDueCount > 0 ? 'text-[#B42318]' : undefined,
     },
     {
       id: 'upcoming',
-      label: 'Upcoming (14d)',
+      dropBucket: 'upcoming',
+      label: 'Due Soon',
       count: upcomingCount,
-      icon: Clock,
-      activeClass: 'bg-[#FEF7EC] border-[#F3DFC1] text-[#B45309]',
-      textColor: 'text-[#B45309]',
-    },
-    {
-      id: 'outstanding',
-      label: 'Outstanding',
-      count: outstandingCount,
-      icon: ListTodo,
-      activeClass: 'bg-[#F4EFE4] border-[#D7CFC0] text-[#1C2420]',
-      textColor: 'text-[#4F5B54]',
+      toneClass: upcomingCount > 0 ? 'text-[#B45309]' : undefined,
     },
     {
       id: 'completed',
+      dropBucket: 'completed',
       label: 'Completed',
       count: completedCount,
-      icon: CheckCircle2,
-      activeClass: 'bg-[#ECFDF3] border-[#ABEFC6] text-[#1B5E3A]',
-      textColor: 'text-[#1B5E3A]',
+      toneClass: 'text-[#1B5E3A]',
     },
   ];
 
   return (
     <section
       data-tour="progress-overview"
-      aria-label="Global Estate Progress Overview"
-      className="bg-white border border-[#E4DFD3] rounded-xl p-5 sm:p-6 space-y-5"
+      aria-label="Checklist progress and quick triage"
+      className="bg-white border border-[#E4DFD3] rounded-xl px-5 py-4 space-y-3.5"
     >
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="font-display text-2xl font-semibold text-[#1C2420]">
-            Estate Readiness Overview
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-0.5">
+          <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#1C2420]">
+            Estate Checklist
           </h1>
-          <p className="text-sm text-[#56635C] tabular-nums">
-            <span className="font-semibold text-[#1C2420]">{completedCount}</span> of{' '}
-            <span className="font-semibold text-[#1C2420]">{totalCount}</span> tasks complete across all 7 categories
+          <p className="text-xs sm:text-sm text-[#56635C] tabular-nums">
+            {completedCount} of {totalCount} tasks complete
           </p>
         </div>
 
-        <div className="text-right">
-          <div className="font-mono text-2xl font-semibold text-[#1B4332] tabular-nums">
-            {pct}%
+        <div className="flex items-center gap-3">
+          <div className="w-28 sm:w-40 h-2 bg-[#EFE9DC] rounded-full overflow-hidden">
+            <div
+              className="h-full bg-[#1B4332] transition-all duration-300 rounded-full"
+              style={{ width: `${pct}%` }}
+            />
           </div>
-          <div className="text-xs text-[#56635C]">Completion Rate</div>
+          <span className="font-mono text-sm font-semibold text-[#1B4332] tabular-nums">
+            {pct}%
+          </span>
         </div>
       </div>
 
-      {/* Live Progress Bar */}
-      <div className="w-full h-2.5 bg-[#EFE9DC] rounded-full overflow-hidden">
-        <div
-          className="h-full bg-[#1B4332] transition-all duration-300 rounded-full"
-          style={{ width: `${pct}%` }}
-        />
-      </div>
+      {/* Single Unified Triage Filter Row */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-[#EFECE4]">
+        {filterTabs.map((item) => {
+          const isSelected = activeFilter === item.id;
+          const isDragHover =
+            Boolean(item.dropBucket) &&
+            isDraggingTask &&
+            canEdit &&
+            dragOverStatus === item.dropBucket;
 
-      {/* Interactive Status Filter & Drop Target Counters */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-        {counters.map((item) => {
-          const Icon = item.icon;
-          const isSelected = activeStatusFilter === item.id;
-          const isDragHover = isDraggingTask && canEdit && dragOverStatus === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => onSelectStatusFilter(isSelected ? 'all' : item.id)}
+              onClick={() => onSelectFilter(isSelected && item.id !== 'all' ? 'all' : item.id)}
               onDragOver={(e) => {
-                if (!canEdit || !isDraggingTask) return;
+                if (!canEdit || !isDraggingTask || !item.dropBucket) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'move';
-                if (dragOverStatus !== item.id) setDragOverStatus(item.id);
+                if (dragOverStatus !== item.dropBucket) setDragOverStatus(item.dropBucket);
               }}
               onDragLeave={() => {
-                if (dragOverStatus === item.id) setDragOverStatus(null);
+                if (item.dropBucket && dragOverStatus === item.dropBucket) {
+                  setDragOverStatus(null);
+                }
               }}
               onDrop={(e) => {
-                if (!canEdit || !isDraggingTask) return;
+                if (!canEdit || !isDraggingTask || !item.dropBucket) return;
                 e.preventDefault();
                 setDragOverStatus(null);
-                onDropStatus?.(item.id);
+                onDropStatus?.(item.dropBucket);
               }}
-              className={`flex items-center justify-between gap-3 px-4 py-3 rounded-lg border text-left transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isDragHover
-                  ? 'border-dashed border-[#1B4332] bg-[#EAF2EE] ring-2 ring-[#1B4332]/20'
+                  ? 'bg-[#EAF2EE] text-[#1B4332] border border-dashed border-[#1B4332]'
                   : isSelected
-                  ? item.activeClass
-                  : isDraggingTask && canEdit
-                  ? 'bg-[#FBF9F4] border-dashed border-[#B9B09E] hover:bg-[#F4EFE4]'
-                  : 'bg-[#FBF9F4] border-[#E4DFD3] hover:bg-[#F4EFE4]'
+                  ? 'bg-[#1B4332] text-white'
+                  : 'text-[#4F5B54] hover:text-[#1C2420] hover:bg-[#F4EFE4]'
               }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
-                <Icon className={`w-4 h-4 shrink-0 ${item.textColor}`} />
-                <span className="text-xs font-medium text-[#1C2420] truncate">
-                  {isDragHover ? `Move to ${item.label}` : item.label}
-                </span>
-              </div>
-              <span className={`font-mono text-base font-semibold tabular-nums ${item.textColor}`}>
+              <span>{item.label}</span>
+              <span
+                className={`font-mono text-[11px] tabular-nums ${
+                  isSelected ? 'text-white/85' : item.toneClass || 'text-[#78827B]'
+                }`}
+              >
                 {item.count}
               </span>
             </button>

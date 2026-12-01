@@ -8,6 +8,7 @@ import {
   type VaultDocument,
 } from '../types/estate';
 import { computeTaskStatus, getTodayIso } from '../utils/taskHelpers';
+import { parseApiJsonResponse } from '../utils/apiResponse';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -117,7 +118,10 @@ export function AiConsultantView({
         }),
       });
 
-      const data = (await res.json()) as { reply?: string; error?: string };
+      const data = await parseApiJsonResponse<{ reply?: string; error?: string }>(
+        res,
+        'Unable to reach the Estate Consultant.'
+      );
       if (!res.ok || !data.reply) {
         throw new Error(data.error || 'Unable to reach the Estate Consultant.');
       }

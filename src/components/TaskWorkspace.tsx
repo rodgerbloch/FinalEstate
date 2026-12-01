@@ -208,12 +208,8 @@ export function TaskWorkspace({
         if (tokens.length > 0) {
           const hay = [
             t.title,
-            t.category,
-            t.stage,
-            t.timingLabel,
             t.executorNotes,
             ...(t.instructions || []),
-            ...(t.sharedWithEmails || []),
           ]
             .join(' ')
             .toLowerCase();
@@ -701,6 +697,44 @@ export function TaskWorkspace({
         </section>
       )}
 
+      {/* Top Real-Time Search Bar */}
+      <div className="bg-white border border-[#E4DFD3] rounded-xl px-4 py-2.5 flex items-center gap-3 focus-within:border-[#1B4332] focus-within:ring-2 focus-within:ring-[#1B4332]/15">
+        <Search className="w-4 h-4 text-[#56635C] shrink-0" aria-hidden="true" />
+        <input
+          ref={searchInputRef}
+          type="search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && searchQuery) {
+              setSearchQuery('');
+            }
+          }}
+          aria-label="Search tasks by title or description"
+          placeholder="Search tasks by title or description..."
+          className="flex-1 min-w-0 text-sm text-[#1C2420] placeholder:text-[#78827B] bg-transparent focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+        />
+        {searchQuery.trim() ? (
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-xs font-mono text-[#56635C] tabular-nums whitespace-nowrap">
+              {filteredTasks.length} {filteredTasks.length === 1 ? 'match' : 'matches'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="p-1 text-[#56635C] hover:text-[#1C2420] hover:bg-[#F4EFE4] rounded cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
+          <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-[#78827B] bg-[#FBF9F4] border border-[#E4DFD3] rounded shrink-0">
+            /
+          </kbd>
+        )}
+      </div>
+
       {/* Top Category Filter Bar */}
       <nav
         aria-label="Filter tasks by category"
@@ -793,57 +827,12 @@ export function TaskWorkspace({
         onDropStatus={(target) => handleDropToStatus(target)}
       />
 
-      {/* Single Unified Search, View & Tools Bar */}
+      {/* View Mode, Phase Filter & Actions Bar */}
       <div
         data-tour="task-toolbar"
         className="flex flex-wrap items-center justify-between gap-3"
       >
-        {/* Search Input */}
-        <div className="flex-1 min-w-[220px] bg-white border border-[#E4DFD3] rounded-lg px-3 py-2 flex items-center gap-2 focus-within:border-[#1B4332] focus-within:ring-2 focus-within:ring-[#1B4332]/15">
-          <Search className="w-4 h-4 text-[#56635C] shrink-0" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && searchQuery) {
-                setSearchQuery('');
-              }
-            }}
-            aria-label="Search checklist"
-            placeholder="Search tasks..."
-            className="flex-1 text-sm text-[#1C2420] placeholder:text-[#78827B] bg-transparent focus:outline-none"
-          />
-          {searchQuery.trim() ? (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear search"
-              className="p-0.5 text-[#56635C] hover:text-[#1C2420] rounded cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          ) : (
-            <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-[#78827B] bg-[#FBF9F4] border border-[#E4DFD3] rounded">
-              /
-            </kbd>
-          )}
-        </div>
-
-        {/* Right Controls: Phase Filter, View Mode, Quick Add Menu, Tools Menu */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <select
-            value={stageFilter}
-            onChange={(e) => setStageFilter(e.target.value as StageFilter)}
-            aria-label="Filter by phase"
-            className="px-2.5 py-2 text-xs font-medium text-[#4F5B54] bg-white border border-[#E4DFD3] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1B4332]/20"
-          >
-            <option value="all">All Phases</option>
-            <option value="Pre-Need Planning">Pre-Need</option>
-            <option value="Executor Action">Executor</option>
-          </select>
-
+        <div className="flex flex-wrap items-center gap-2">
           {/* View Switcher */}
           <div className="flex items-center gap-0.5 p-1 bg-[#EFE9DC] rounded-lg border border-[#E4DFD3]">
             <button
@@ -883,6 +872,21 @@ export function TaskWorkspace({
               Timeline
             </button>
           </div>
+
+          <select
+            value={stageFilter}
+            onChange={(e) => setStageFilter(e.target.value as StageFilter)}
+            aria-label="Filter by phase"
+            className="px-2.5 py-2 text-xs font-medium text-[#4F5B54] bg-white border border-[#E4DFD3] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1B4332]/20"
+          >
+            <option value="all">All Phases</option>
+            <option value="Pre-Need Planning">Pre-Need</option>
+            <option value="Executor Action">Executor</option>
+          </select>
+        </div>
+
+        {/* Right Controls: Quick Add Menu, Tools Menu */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
 
           {/* Quick Add Templates Menu */}
           {canEdit && (

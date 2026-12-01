@@ -31,6 +31,7 @@ import {
   getTodayIso,
   isTaskBlocked,
 } from '../utils/taskHelpers';
+import { parseApiJsonResponse } from '../utils/apiResponse';
 
 interface CachedExecutiveSummary {
   report: ExecutiveSummaryReport;
@@ -149,6 +150,7 @@ export function ExecutiveSummaryView({
   const [archivedNotice, setArchivedNotice] = useState(false);
 
   const autoAttemptedRef = useRef<Set<string>>(new Set());
+  const abortControllerRef = useRef<AbortController | null>(null);
   const todayIso = getTodayIso();
 
   const periodOption =
@@ -266,6 +268,10 @@ export function ExecutiveSummaryView({
   }, [tasks, documents, periodDays, todayIso]);
 
   const generateSummary = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setLoading(true);
     setErrorMsg('');
 
@@ -278,6 +284,7 @@ export function ExecutiveSummaryView({
 
       const res = await fetch('/api/executive-summary', {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
@@ -286,7 +293,7 @@ export function ExecutiveSummaryView({
           estateTitle: estate.title,
           principalName: estate.principalName,
           activeStage: estate.activeStage,
-          estateNotes: estate.notes.slice(0, 500),
+          estateNotes: estate.notes.slice(0, 300),
           periodLabel: periodOption.label,
           periodDays,
           metrics: {
@@ -309,7 +316,7 @@ export function ExecutiveSummaryView({
             pastDue: c.pastDue,
           })),
           outstandingHighPriorityTasks: analytics.outstandingHighPriorityTasks
-            .slice(0, 20)
+            .slice(0, 12)
             .map(({ task, isPastDue, isBlocked }) => ({
               title: task.title,
               category: task.category,
@@ -318,30 +325,32 @@ export function ExecutiveSummaryView({
               timingLabel: task.timingLabel,
               isPastDue,
               isBlocked,
-              notesPreview: task.executorNotes.slice(0, 240),
+              notesPreview: task.executorNotes.slice(0, 160),
             })),
           recentDocuments: analytics.recentDocuments
             .filter((entry) => entry.withinPeriod)
-            .slice(0, 20)
+            .slice(0, 12)
             .map((entry) => ({
               name: entry.doc.name,
               category: entry.doc.category,
               uploadedAt: entry.uploadedAtLabel,
               uploadedByName: entry.doc.uploadedByName,
               linkedTaskTitle: entry.linkedTaskTitle,
-              notesPreview: entry.doc.notes.slice(0, 200),
+              notesPreview: entry.doc.notes.slice(0, 140),
             })),
         }),
       });
 
-      const data = (await res.json()) as {
+      const data = await parseApiJsonResponse<{
         summary?: ExecutiveSummaryReport;
         error?: string;
-      };
+      }>(res, 'Unable to generate Executive Summary.');
 
       if (!res.ok || !data.summary) {
         throw new Error(data.error || 'Unable to generate Executive Summary.');
       }
+
+      if (controller.signal.aborted) return;
 
       const nextCached: CachedExecutiveSummary = {
         report: data.summary,
@@ -350,14 +359,23 @@ export function ExecutiveSummaryView({
       setCached(nextCached);
       writeCachedSummary(estate.id, periodDays, nextCached);
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setErrorMsg(err instanceof Error ? err.message : 'Unable to reach the AI Estate Consultant.');
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        setLoading(false);
+      }
     }
   }, [estate, periodDays, periodOption.label, tasks.length, documents.length, analytics]);
 
+  const generateSummaryRef = useRef(generateSummary);
+  generateSummaryRef.current = generateSummary;
+
   // Sync cached summary when estate or period changes, and auto-generate once if none cached
   useEffect(() => {
+    abortControllerRef.current?.abort();
+    setLoading(false);
+
     const existing = readCachedSummary(estate.id, periodDays);
     setCached(existing);
     setErrorMsg('');
@@ -366,9 +384,13 @@ export function ExecutiveSummaryView({
     const attemptKey = `${estate.id}_${periodDays}`;
     if (!existing && !autoAttemptedRef.current.has(attemptKey)) {
       autoAttemptedRef.current.add(attemptKey);
-      void generateSummary();
+      void generateSummaryRef.current();
     }
-  }, [estate.id, periodDays, generateSummary]);
+
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [estate.id, periodDays]);
 
   const handleCopyBriefing = () => {
     if (!cached) return;
@@ -480,9 +502,8 @@ export function ExecutiveSummaryView({
                 <button
                   key={opt.days}
                   type="button"
-                  disabled={loading}
                   onClick={() => setPeriodDays(opt.days)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-white text-[#1B4332] border border-[#E4DFD3]'
                       : 'text-[#56635C] hover:text-[#1C2420]'

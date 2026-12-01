@@ -16,6 +16,7 @@ import {
   formatUsd,
   type CashflowProjectionResult,
 } from '../utils/cashflowProjection';
+import { parseApiJsonResponse } from '../utils/apiResponse';
 
 interface CashflowProjectionModalProps {
   estateTitle: string;
@@ -123,10 +124,10 @@ export function CashflowProjectionModal({
         }),
       });
 
-      const data = (await res.json()) as {
+      const data = await parseApiJsonResponse<{
         projection?: CashflowProjectionResult;
         error?: string;
-      };
+      }>(res, 'Unable to generate Cashflow Projection.');
       if (!res.ok || !data.projection) {
         throw new Error(data.error || 'Unable to generate Cashflow Projection.');
       }

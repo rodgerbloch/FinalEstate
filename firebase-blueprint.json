@@ -297,6 +297,98 @@
       },
       "required": ["id", "estateId", "taskId", "ownerId", "authorUid", "authorName", "authorRole", "kind", "body", "createdAt", "updatedAt"]
     },
+    "TaskActivity": {
+      "title": "TaskActivity",
+      "description": "Immutable chronological audit log entry recording changes made to a specific estate task.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "estateId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "actorRole": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "created",
+            "completed",
+            "reopened",
+            "category_moved",
+            "status_changed",
+            "priority_changed",
+            "stage_changed",
+            "notes_updated",
+            "due_date_changed",
+            "reminder_updated",
+            "prerequisites_updated",
+            "edited",
+            "comment_added",
+            "document_attached"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "fromValue": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "toValue": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "estateId",
+        "taskId",
+        "ownerId",
+        "actorUid",
+        "actorName",
+        "actorRole",
+        "action",
+        "summary",
+        "fromValue",
+        "toValue",
+        "createdAt"
+      ]
+    },
     "VaultDocument": {
       "title": "VaultDocument",
       "description": "Metadata and SHA-256 fingerprint for a document stored in the estate vault.",
@@ -483,6 +575,10 @@
     "/estates/{estateId}/tasks/{taskId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/TaskComment" },
       "description": "Timestamped collaborator comments and questions on an estate task."
+    },
+    "/estates/{estateId}/tasks/{taskId}/activity/{activityId}": {
+      "schema": { "$ref": "#/entities/TaskActivity" },
+      "description": "Immutable chronological audit trail of changes made to a specific task."
     },
     "/estates/{estateId}/documents/{docId}": {
       "schema": { "$ref": "#/entities/VaultDocument" },

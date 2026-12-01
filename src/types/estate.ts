@@ -140,6 +140,37 @@ export interface TaskComment {
   updatedAt?: unknown;
 }
 
+export type TaskActivityAction =
+  | 'created'
+  | 'completed'
+  | 'reopened'
+  | 'category_moved'
+  | 'status_changed'
+  | 'priority_changed'
+  | 'stage_changed'
+  | 'notes_updated'
+  | 'due_date_changed'
+  | 'reminder_updated'
+  | 'prerequisites_updated'
+  | 'edited'
+  | 'comment_added'
+  | 'document_attached';
+
+export interface TaskActivity {
+  id: string;
+  estateId: string;
+  taskId: string;
+  ownerId: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: string;
+  action: TaskActivityAction;
+  summary: string;
+  fromValue: string;
+  toValue: string;
+  createdAt?: unknown;
+}
+
 export interface VaultDocument {
   id: string;
   estateId: string;

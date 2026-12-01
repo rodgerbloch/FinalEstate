@@ -24,6 +24,8 @@ import type {
   EstateStage,
   EstateTask,
   Invitation,
+  TaskActivity,
+  TaskActivityAction,
   TaskCategory,
   TaskComment,
   TaskCommentKind,
@@ -203,40 +205,119 @@ function sanitizePrerequisiteIds(ids: string[] | undefined, selfId?: string): st
   return clean;
 }
 
+export interface TaskActivityInput {
+  action: TaskActivityAction;
+  summary: string;
+  fromValue?: string;
+  toValue?: string;
+}
+
+export interface TaskActivityActor {
+  uid: string;
+  name: string;
+  role: string;
+}
+
+function buildTaskActivityPayload(
+  estateId: string,
+  taskId: string,
+  ownerId: string,
+  actor: TaskActivityActor,
+  entry: TaskActivityInput
+) {
+  const activityId = generateValidId('act');
+  return {
+    activityId,
+    payload: {
+      id: activityId,
+      estateId,
+      taskId,
+      ownerId,
+      actorUid: actor.uid,
+      actorName: clampString(actor.name, 120) || 'Collaborator',
+      actorRole: clampString(actor.role, 60) || 'Collaborator',
+      action: entry.action,
+      summary: clampString(entry.summary, 300) || 'Updated task',
+      fromValue: clampString(entry.fromValue || '', 160),
+      toValue: clampString(entry.toValue || '', 160),
+      createdAt: serverTimestamp(),
+    },
+  };
+}
+
+export async function recordTaskActivity(
+  estateId: string,
+  ownerId: string,
+  taskId: string,
+  actor: TaskActivityActor,
+  entries: TaskActivityInput[]
+): Promise<void> {
+  if (entries.length === 0) return;
+  const batch = writeBatch(db);
+  for (const entry of entries.slice(0, 12)) {
+    const { activityId, payload } = buildTaskActivityPayload(
+      estateId,
+      taskId,
+      ownerId,
+      actor,
+      entry
+    );
+    batch.set(doc(db, 'estates', estateId, 'tasks', taskId, 'activity', activityId), payload);
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `estates/${estateId}/tasks/${taskId}/activity`);
+  }
+}
+
 export async function createEstateTask(
   estateId: string,
   ownerId: string,
   createdBy: string,
-  input: CreateTaskInput
+  input: CreateTaskInput,
+  actor?: TaskActivityActor
 ): Promise<string> {
   const taskId = generateValidId('tsk');
   const path = `estates/${estateId}/tasks/${taskId}`;
-  try {
-    await setDoc(doc(db, 'estates', estateId, 'tasks', taskId), {
-      id: taskId,
-      estateId,
-      ownerId,
-      title: clampString(input.title, 200) || 'Untitled Task',
-      category: input.category,
-      stage: input.stage,
-      priority: input.priority,
-      timingLabel: clampString(input.timingLabel, 80),
-      dueDate: clampString(input.dueDate, 32),
-      reminderAt: clampString(input.reminderAt, 40),
-      reminderDismissed: false,
-      instructions: input.instructions
-        .map((s) => clampString(s, 600))
-        .filter(Boolean)
-        .slice(0, 30),
-      executorNotes: clampString(input.executorNotes, 10000),
-      completed: false,
-      completedAt: '',
-      prerequisiteTaskIds: sanitizePrerequisiteIds(input.prerequisiteTaskIds, taskId),
-      sharedWithEmails: [],
-      createdBy,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'estates', estateId, 'tasks', taskId), {
+    id: taskId,
+    estateId,
+    ownerId,
+    title: clampString(input.title, 200) || 'Untitled Task',
+    category: input.category,
+    stage: input.stage,
+    priority: input.priority,
+    timingLabel: clampString(input.timingLabel, 80),
+    dueDate: clampString(input.dueDate, 32),
+    reminderAt: clampString(input.reminderAt, 40),
+    reminderDismissed: false,
+    instructions: input.instructions
+      .map((s) => clampString(s, 600))
+      .filter(Boolean)
+      .slice(0, 30),
+    executorNotes: clampString(input.executorNotes, 10000),
+    completed: false,
+    completedAt: '',
+    prerequisiteTaskIds: sanitizePrerequisiteIds(input.prerequisiteTaskIds, taskId),
+    sharedWithEmails: [],
+    createdBy,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  if (actor) {
+    const { activityId, payload } = buildTaskActivityPayload(estateId, taskId, ownerId, actor, {
+      action: 'created',
+      summary: `Created task in ${input.category}`,
+      toValue: input.category,
     });
+    batch.set(doc(db, 'estates', estateId, 'tasks', taskId, 'activity', activityId), payload);
+  }
+
+  try {
+    await batch.commit();
     return taskId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -316,7 +397,12 @@ export async function updateEstateTask(
       | 'prerequisiteTaskIds'
       | 'sharedWithEmails'
     >
-  >
+  >,
+  activityContext?: {
+    ownerId: string;
+    actor: TaskActivityActor;
+    entries: TaskActivityInput[];
+  }
 ): Promise<void> {
   const path = `estates/${estateId}/tasks/${taskId}`;
   const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
@@ -349,7 +435,26 @@ export async function updateEstateTask(
   }
 
   try {
-    await updateDoc(doc(db, 'estates', estateId, 'tasks', taskId), payload);
+    if (activityContext && activityContext.entries.length > 0) {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'estates', estateId, 'tasks', taskId), payload);
+      for (const entry of activityContext.entries.slice(0, 12)) {
+        const { activityId, payload: activityPayload } = buildTaskActivityPayload(
+          estateId,
+          taskId,
+          activityContext.ownerId,
+          activityContext.actor,
+          entry
+        );
+        batch.set(
+          doc(db, 'estates', estateId, 'tasks', taskId, 'activity', activityId),
+          activityPayload
+        );
+      }
+      await batch.commit();
+    } else {
+      await updateDoc(doc(db, 'estates', estateId, 'tasks', taskId), payload);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -378,14 +483,34 @@ export async function deleteEstateTask(
             where('estateId', '==', estateId),
             where('taskId', '==', taskId)
           );
-    const commentsSnap = await getDocs(commentsQuery);
-    if (dependentTasks.length === 0 && commentsSnap.empty) {
+    const activityCol = collection(db, 'estates', estateId, 'tasks', taskId, 'activity');
+    const activityQuery =
+      currentUid && (!ownerId || ownerId === currentUid)
+        ? query(
+            activityCol,
+            where('estateId', '==', estateId),
+            where('taskId', '==', taskId),
+            where('ownerId', '==', currentUid)
+          )
+        : query(
+            activityCol,
+            where('estateId', '==', estateId),
+            where('taskId', '==', taskId)
+          );
+    const [commentsSnap, activitySnap] = await Promise.all([
+      getDocs(commentsQuery),
+      getDocs(activityQuery),
+    ]);
+    if (dependentTasks.length === 0 && commentsSnap.empty && activitySnap.empty) {
       await deleteDoc(doc(db, 'estates', estateId, 'tasks', taskId));
       return;
     }
     const batch = writeBatch(db);
     commentsSnap.docs.forEach((commentDoc) => {
       batch.delete(commentDoc.ref);
+    });
+    activitySnap.docs.forEach((actDoc) => {
+      batch.delete(actDoc.ref);
     });
     batch.delete(doc(db, 'estates', estateId, 'tasks', taskId));
     for (const dep of dependentTasks) {
@@ -969,6 +1094,36 @@ export function subscribeTaskComments(
     q,
     (snap) => {
       const list = snap.docs.map((d) => d.data() as TaskComment);
+      list.sort((a, b) => timestampMillis(a.createdAt) - timestampMillis(b.createdAt));
+      onData(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeTaskActivity(
+  estateId: string,
+  taskId: string,
+  ownerUidIfOwner: string | null,
+  onData: (activities: TaskActivity[]) => void
+): () => void {
+  const path = `estates/${estateId}/tasks/${taskId}/activity`;
+  const activityCol = collection(db, 'estates', estateId, 'tasks', taskId, 'activity');
+  const q = ownerUidIfOwner
+    ? query(
+        activityCol,
+        where('estateId', '==', estateId),
+        where('taskId', '==', taskId),
+        where('ownerId', '==', ownerUidIfOwner)
+      )
+    : query(activityCol, where('estateId', '==', estateId), where('taskId', '==', taskId));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => d.data() as TaskActivity);
       list.sort((a, b) => timestampMillis(a.createdAt) - timestampMillis(b.createdAt));
       onData(list);
     },

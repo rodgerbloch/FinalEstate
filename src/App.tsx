@@ -13,6 +13,7 @@ import {
   deleteVaultDocument,
   ensureUserAndStarterEstate,
   fetchVaultDocumentBlob,
+  recordTaskActivity,
   revokeCollaboratorInvitation,
   sendCollaboratorInvitation,
   subscribeEstateDoc,
@@ -23,6 +24,7 @@ import {
   subscribeIncomingInvitations,
   subscribeOutgoingInvitations,
   subscribeOwnedEstates,
+  subscribeTaskActivity,
   subscribeTaskComments,
   updateEstateProfile,
   updateEstateTask,
@@ -31,6 +33,8 @@ import {
   updateVaultDocumentMetadata,
   uploadVaultDocument,
   type CreateTaskInput,
+  type TaskActivityActor,
+  type TaskActivityInput,
 } from './services/estateService';
 import type {
   CollaboratorPermission,
@@ -42,6 +46,7 @@ import type {
   EstateTask,
   Invitation,
   NavSection,
+  TaskActivity,
   TaskCategory,
   TaskComment,
   TaskCommentKind,
@@ -91,6 +96,7 @@ function LedgerShell() {
   const [tasks, setTasks] = useState<EstateTask[]>([]);
   const [documents, setDocuments] = useState<VaultDocument[]>([]);
   const [taskComments, setTaskComments] = useState<TaskComment[]>([]);
+  const [taskActivity, setTaskActivity] = useState<TaskActivity[]>([]);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeNav, setActiveNav] = useState<NavSection>('tasks');
@@ -234,7 +240,7 @@ function LedgerShell() {
     };
   }, [user, estateBootReady, activeEstateId, activeEstate, activeMemberDoc]);
 
-  // 4. Subscribe to real-time collaborator comments for the currently inspected task
+  // 4. Subscribe to real-time collaborator comments and audit activity for the currently inspected task
   const inspectedTaskId =
     activeNav === 'tasks' && selectedTaskId && tasks.some((t) => t.id === selectedTaskId)
       ? selectedTaskId
@@ -243,11 +249,26 @@ function LedgerShell() {
   useEffect(() => {
     if (!user || !estateBootReady || !activeEstateId || !activeEstate || !inspectedTaskId) {
       setTaskComments([]);
+      setTaskActivity([]);
       return;
     }
     const ownerUidIfOwner = activeEstate.ownerId === user.uid ? user.uid : null;
-    const unsub = subscribeTaskComments(activeEstateId, inspectedTaskId, ownerUidIfOwner, setTaskComments);
-    return () => unsub();
+    const unsubComments = subscribeTaskComments(
+      activeEstateId,
+      inspectedTaskId,
+      ownerUidIfOwner,
+      setTaskComments
+    );
+    const unsubActivity = subscribeTaskActivity(
+      activeEstateId,
+      inspectedTaskId,
+      ownerUidIfOwner,
+      setTaskActivity
+    );
+    return () => {
+      unsubComments();
+      unsubActivity();
+    };
   }, [user, estateBootReady, activeEstateId, activeEstate, inspectedTaskId]);
 
   const canEdit = Boolean(
@@ -257,6 +278,14 @@ function LedgerShell() {
   const currentAuthorRole = isOwner
     ? 'Estate Owner'
     : activeMemberDoc?.role || 'Collaborator';
+
+  const currentActor: TaskActivityActor | null = user
+    ? {
+        uid: user.uid,
+        name: user.displayName || user.email || 'Account Holder',
+        role: currentAuthorRole,
+      }
+    : null;
 
   // Build switcher list of owned + accepted shared estates
   const allAccessibleEstates = useMemo(() => {
@@ -321,58 +350,162 @@ function LedgerShell() {
 
   // Handlers
   const handleToggleComplete = async (task: EstateTask) => {
-    if (!activeEstateId || !canEdit) return;
+    if (!activeEstateId || !activeEstate || !canEdit || !currentActor) return;
     const nextCompleted = !task.completed;
     if (nextCompleted && isTaskBlocked(task, tasks)) {
       setSelectedTaskId(task.id);
       return;
     }
-    await updateEstateTask(activeEstateId, task.id, {
-      completed: nextCompleted,
-      completedAt: nextCompleted ? new Date().toISOString() : '',
-    });
+    await updateEstateTask(
+      activeEstateId,
+      task.id,
+      {
+        completed: nextCompleted,
+        completedAt: nextCompleted ? new Date().toISOString() : '',
+      },
+      {
+        ownerId: activeEstate.ownerId,
+        actor: currentActor,
+        entries: [
+          nextCompleted
+            ? {
+                action: 'completed',
+                summary: 'Marked task complete',
+                fromValue: 'Open',
+                toValue: 'Completed',
+              }
+            : {
+                action: 'reopened',
+                summary: 'Reopened task',
+                fromValue: 'Completed',
+                toValue: 'Open',
+              },
+        ],
+      }
+    );
   };
 
   const handleMoveTaskCategory = async (task: EstateTask, targetCategory: TaskCategory) => {
-    if (!activeEstateId || !canEdit || task.category === targetCategory) return;
-    await updateEstateTask(activeEstateId, task.id, {
-      category: targetCategory,
-    });
+    if (!activeEstateId || !activeEstate || !canEdit || !currentActor || task.category === targetCategory) {
+      return;
+    }
+    await updateEstateTask(
+      activeEstateId,
+      task.id,
+      {
+        category: targetCategory,
+      },
+      {
+        ownerId: activeEstate.ownerId,
+        actor: currentActor,
+        entries: [
+          {
+            action: 'category_moved',
+            summary: `Moved category from ${task.category} to ${targetCategory}`,
+            fromValue: task.category,
+            toValue: targetCategory,
+          },
+        ],
+      }
+    );
   };
 
   const handleUpdateTaskPriority = async (task: EstateTask, priority: TaskPriority) => {
-    if (!activeEstateId || !canEdit || task.priority === priority) return;
-    await updateEstateTask(activeEstateId, task.id, { priority });
+    if (!activeEstateId || !activeEstate || !canEdit || !currentActor || task.priority === priority) {
+      return;
+    }
+    await updateEstateTask(
+      activeEstateId,
+      task.id,
+      { priority },
+      {
+        ownerId: activeEstate.ownerId,
+        actor: currentActor,
+        entries: [
+          {
+            action: 'priority_changed',
+            summary: `Changed priority from ${task.priority} to ${priority}`,
+            fromValue: task.priority,
+            toValue: priority,
+          },
+        ],
+      }
+    );
   };
 
   const handleMoveTaskStatus = async (task: EstateTask, targetStatus: TaskStatusBucket) => {
-    if (!activeEstateId || !canEdit) return;
+    if (!activeEstateId || !activeEstate || !canEdit || !currentActor) return;
     const todayIso = getTodayIso();
     const offsetDate = (days: number) => {
       const d = new Date(`${todayIso}T00:00:00`);
       d.setDate(d.getDate() + days);
       return d.toISOString().slice(0, 10);
     };
+    const statusLabelMap: Record<TaskStatusBucket, string> = {
+      past_due: 'Past Due',
+      upcoming: 'Due Soon',
+      outstanding: 'Open',
+      completed: 'Completed',
+    };
+    const prevStatus: TaskStatusBucket = task.completed
+      ? 'completed'
+      : task.dueDate && task.dueDate < todayIso
+      ? 'past_due'
+      : task.dueDate && task.dueDate <= offsetDate(14)
+      ? 'upcoming'
+      : 'outstanding';
 
     if (targetStatus === 'completed') {
       if (isTaskBlocked(task, tasks)) {
         setSelectedTaskId(task.id);
         return;
       }
-      await updateEstateTask(activeEstateId, task.id, {
-        completed: true,
-        completedAt: new Date().toISOString(),
-      });
+      await updateEstateTask(
+        activeEstateId,
+        task.id,
+        {
+          completed: true,
+          completedAt: new Date().toISOString(),
+        },
+        {
+          ownerId: activeEstate.ownerId,
+          actor: currentActor,
+          entries: [
+            {
+              action: 'completed',
+              summary: `Marked task complete (${statusLabelMap[prevStatus]} → Completed)`,
+              fromValue: statusLabelMap[prevStatus],
+              toValue: 'Completed',
+            },
+          ],
+        }
+      );
       return;
     }
 
     if (targetStatus === 'past_due') {
       const nextDueDate = task.dueDate && task.dueDate < todayIso ? task.dueDate : offsetDate(-1);
-      await updateEstateTask(activeEstateId, task.id, {
-        completed: false,
-        completedAt: '',
-        dueDate: nextDueDate,
-      });
+      await updateEstateTask(
+        activeEstateId,
+        task.id,
+        {
+          completed: false,
+          completedAt: '',
+          dueDate: nextDueDate,
+        },
+        {
+          ownerId: activeEstate.ownerId,
+          actor: currentActor,
+          entries: [
+            {
+              action: task.completed ? 'reopened' : 'status_changed',
+              summary: `Updated status from ${statusLabelMap[prevStatus]} to Past Due`,
+              fromValue: statusLabelMap[prevStatus],
+              toValue: 'Past Due',
+            },
+          ],
+        }
+      );
       return;
     }
 
@@ -380,37 +513,154 @@ function LedgerShell() {
       const limit14 = offsetDate(14);
       const isAlreadyUpcoming = task.dueDate && task.dueDate >= todayIso && task.dueDate <= limit14;
       const nextDueDate = isAlreadyUpcoming ? task.dueDate : offsetDate(7);
-      await updateEstateTask(activeEstateId, task.id, {
-        completed: false,
-        completedAt: '',
-        dueDate: nextDueDate,
-      });
+      await updateEstateTask(
+        activeEstateId,
+        task.id,
+        {
+          completed: false,
+          completedAt: '',
+          dueDate: nextDueDate,
+        },
+        {
+          ownerId: activeEstate.ownerId,
+          actor: currentActor,
+          entries: [
+            {
+              action: task.completed ? 'reopened' : 'status_changed',
+              summary: `Updated status from ${statusLabelMap[prevStatus]} to Due Soon`,
+              fromValue: statusLabelMap[prevStatus],
+              toValue: 'Due Soon',
+            },
+          ],
+        }
+      );
       return;
     }
 
     // targetStatus === 'outstanding'
     const limit14 = offsetDate(14);
     const keepFarDueDate = task.dueDate && task.dueDate > limit14 ? task.dueDate : '';
-    await updateEstateTask(activeEstateId, task.id, {
-      completed: false,
-      completedAt: '',
-      dueDate: keepFarDueDate,
-    });
+    await updateEstateTask(
+      activeEstateId,
+      task.id,
+      {
+        completed: false,
+        completedAt: '',
+        dueDate: keepFarDueDate,
+      },
+      {
+        ownerId: activeEstate.ownerId,
+        actor: currentActor,
+        entries: [
+          {
+            action: task.completed ? 'reopened' : 'status_changed',
+            summary: `Updated status from ${statusLabelMap[prevStatus]} to Open`,
+            fromValue: statusLabelMap[prevStatus],
+            toValue: 'Open',
+          },
+        ],
+      }
+    );
   };
 
   const handleSaveTaskModal = async (input: CreateTaskInput) => {
-    if (!activeEstate || !user) return;
+    if (!activeEstate || !user || !currentActor) return;
     if (editingTask) {
-      await updateEstateTask(activeEstate.id, editingTask.id, {
-        ...input,
-        reminderDismissed: input.reminderAt !== editingTask.reminderAt ? false : editingTask.reminderDismissed,
-      });
+      const entries: TaskActivityInput[] = [];
+      if (input.category !== editingTask.category) {
+        entries.push({
+          action: 'category_moved',
+          summary: `Moved category from ${editingTask.category} to ${input.category}`,
+          fromValue: editingTask.category,
+          toValue: input.category,
+        });
+      }
+      if (input.stage !== editingTask.stage) {
+        entries.push({
+          action: 'stage_changed',
+          summary: `Changed stage from ${editingTask.stage} to ${input.stage}`,
+          fromValue: editingTask.stage,
+          toValue: input.stage,
+        });
+      }
+      if (input.priority !== editingTask.priority) {
+        entries.push({
+          action: 'priority_changed',
+          summary: `Changed priority from ${editingTask.priority} to ${input.priority}`,
+          fromValue: editingTask.priority,
+          toValue: input.priority,
+        });
+      }
+      if (input.dueDate !== editingTask.dueDate) {
+        entries.push({
+          action: 'due_date_changed',
+          summary: input.dueDate
+            ? `Updated due date to ${input.dueDate}`
+            : 'Cleared due date',
+          fromValue: editingTask.dueDate || 'Unscheduled',
+          toValue: input.dueDate || 'Unscheduled',
+        });
+      }
+      if (input.reminderAt !== editingTask.reminderAt) {
+        entries.push({
+          action: 'reminder_updated',
+          summary: input.reminderAt ? 'Scheduled task reminder' : 'Cleared task reminder',
+          fromValue: editingTask.reminderAt || 'None',
+          toValue: input.reminderAt || 'None',
+        });
+      }
+      if (input.executorNotes.trim() !== editingTask.executorNotes.trim()) {
+        entries.push({
+          action: 'notes_updated',
+          summary: 'Updated executor notes',
+        });
+      }
+      const prevPrereqs = [...(editingTask.prerequisiteTaskIds || [])].sort().join(',');
+      const nextPrereqs = [...(input.prerequisiteTaskIds || [])].sort().join(',');
+      if (prevPrereqs !== nextPrereqs) {
+        entries.push({
+          action: 'prerequisites_updated',
+          summary: 'Updated pre-requisite dependencies',
+          fromValue: String((editingTask.prerequisiteTaskIds || []).length),
+          toValue: String((input.prerequisiteTaskIds || []).length),
+        });
+      }
+      const changedDetailFields: string[] = [];
+      if (input.title.trim() !== editingTask.title.trim()) changedDetailFields.push('title');
+      if (input.timingLabel.trim() !== editingTask.timingLabel.trim()) changedDetailFields.push('timing guidance');
+      if (JSON.stringify(input.instructions) !== JSON.stringify(editingTask.instructions)) {
+        changedDetailFields.push('instructions');
+      }
+      if (changedDetailFields.length > 0) {
+        entries.push({
+          action: 'edited',
+          summary: `Edited task ${changedDetailFields.join(', ')}`,
+        });
+      }
+
+      await updateEstateTask(
+        activeEstate.id,
+        editingTask.id,
+        {
+          ...input,
+          reminderDismissed:
+            input.reminderAt !== editingTask.reminderAt ? false : editingTask.reminderDismissed,
+        },
+        entries.length > 0
+          ? {
+              ownerId: activeEstate.ownerId,
+              actor: currentActor,
+              entries,
+            }
+          : undefined
+      );
     } else {
       const createdId = await createEstateTask(
         activeEstate.id,
         activeEstate.ownerId,
         user.uid,
-        input
+        input,
+        currentActor
       );
       setSelectedTaskId(createdId);
     }
@@ -595,7 +845,8 @@ function LedgerShell() {
                         activeEstate.id,
                         activeEstate.ownerId,
                         user.uid,
-                        input
+                        input,
+                        currentActor || undefined
                       )
                     }
                     onMoveTaskCategory={handleMoveTaskCategory}
@@ -723,6 +974,7 @@ function LedgerShell() {
                 task={inspectedTask}
                 allTasks={tasks}
                 comments={taskComments}
+                activities={taskActivity}
                 currentUserUid={user.uid}
                 linkedDocs={documents.filter((d) => d.taskId === inspectedTask.id)}
                 canEdit={canEdit}
@@ -730,18 +982,75 @@ function LedgerShell() {
                 onClose={() => setSelectedTaskId(null)}
                 onSelectTask={(tid) => setSelectedTaskId(tid)}
                 onToggleComplete={handleToggleComplete}
-                onSaveNotes={(tid, notes) =>
-                  updateEstateTask(activeEstate.id, tid, { executorNotes: notes })
-                }
-                onUpdateReminder={(tid, reminderAt) =>
-                  updateEstateTask(activeEstate.id, tid, {
-                    reminderAt,
-                    reminderDismissed: false,
-                  })
-                }
-                onUpdatePrerequisites={(tid, prerequisiteTaskIds) =>
-                  updateEstateTask(activeEstate.id, tid, { prerequisiteTaskIds })
-                }
+                onSaveNotes={(tid, notes) => {
+                  const target = tasks.find((t) => t.id === tid);
+                  return updateEstateTask(
+                    activeEstate.id,
+                    tid,
+                    { executorNotes: notes },
+                    currentActor && target && target.executorNotes !== notes
+                      ? {
+                          ownerId: activeEstate.ownerId,
+                          actor: currentActor,
+                          entries: [
+                            {
+                              action: 'notes_updated',
+                              summary: 'Updated executor notes',
+                            },
+                          ],
+                        }
+                      : undefined
+                  );
+                }}
+                onUpdateReminder={(tid, reminderAt) => {
+                  const target = tasks.find((t) => t.id === tid);
+                  return updateEstateTask(
+                    activeEstate.id,
+                    tid,
+                    {
+                      reminderAt,
+                      reminderDismissed: false,
+                    },
+                    currentActor && target && target.reminderAt !== reminderAt
+                      ? {
+                          ownerId: activeEstate.ownerId,
+                          actor: currentActor,
+                          entries: [
+                            {
+                              action: 'reminder_updated',
+                              summary: reminderAt
+                                ? 'Scheduled task reminder'
+                                : 'Cleared task reminder',
+                              fromValue: target.reminderAt || 'None',
+                              toValue: reminderAt || 'None',
+                            },
+                          ],
+                        }
+                      : undefined
+                  );
+                }}
+                onUpdatePrerequisites={(tid, prerequisiteTaskIds) => {
+                  const target = tasks.find((t) => t.id === tid);
+                  return updateEstateTask(
+                    activeEstate.id,
+                    tid,
+                    { prerequisiteTaskIds },
+                    currentActor && target
+                      ? {
+                          ownerId: activeEstate.ownerId,
+                          actor: currentActor,
+                          entries: [
+                            {
+                              action: 'prerequisites_updated',
+                              summary: 'Updated pre-requisite dependencies',
+                              fromValue: String((target.prerequisiteTaskIds || []).length),
+                              toValue: String(prerequisiteTaskIds.length),
+                            },
+                          ],
+                        }
+                      : undefined
+                  );
+                }}
                 onAddComment={async (tid, kind: TaskCommentKind, body: string) => {
                   await createTaskComment(
                     activeEstate.id,
@@ -752,6 +1061,20 @@ function LedgerShell() {
                     kind,
                     body
                   );
+                  if (currentActor) {
+                    const kindLabel =
+                      kind === 'question'
+                        ? 'question'
+                        : kind === 'update'
+                        ? 'status update'
+                        : 'message';
+                    await recordTaskActivity(activeEstate.id, activeEstate.ownerId, tid, currentActor, [
+                      {
+                        action: 'comment_added',
+                        summary: `Posted ${kindLabel} in Collaborator Discussion`,
+                      },
+                    ]);
+                  }
                 }}
                 onUpdateComment={(tid, cid, kind: TaskCommentKind, body: string) =>
                   updateTaskComment(activeEstate.id, tid, cid, kind, body)
@@ -783,6 +1106,15 @@ function LedgerShell() {
                     t.id,
                     `Attached to task: ${t.title}`
                   );
+                  if (currentActor) {
+                    await recordTaskActivity(activeEstate.id, activeEstate.ownerId, t.id, currentActor, [
+                      {
+                        action: 'document_attached',
+                        summary: `Attached document "${file.name}"`,
+                        toValue: file.name,
+                      },
+                    ]);
+                  }
                 }}
                 onPreviewDocument={handleInspectorPreview}
                 onDownloadDocument={handleDownloadDoc}

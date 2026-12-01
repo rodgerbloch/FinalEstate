@@ -1,20 +1,30 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUpRight,
   Bell,
   Calendar,
   Check,
   CheckCircle2,
+  Clock,
   Download,
   Eye,
+  FileEdit,
   FileText,
+  Flag,
+  FolderKanban,
   GitBranch,
   HelpCircle,
+  History,
   Lock,
   MessageSquare,
+  Milestone,
+  Paperclip,
   Pencil,
   Plus,
+  PlusCircle,
+  RotateCcw,
   Search,
   Send,
   Share2,
@@ -26,6 +36,8 @@ import {
 } from 'lucide-react';
 import type {
   EstateTask,
+  TaskActivity,
+  TaskActivityAction,
   TaskComment,
   TaskCommentKind,
   VaultDocument,
@@ -46,6 +58,7 @@ interface TaskInspectorProps {
   task: EstateTask;
   allTasks: EstateTask[];
   comments: TaskComment[];
+  activities: TaskActivity[];
   currentUserUid: string;
   linkedDocs: VaultDocument[];
   canEdit: boolean;
@@ -72,10 +85,132 @@ interface TaskInspectorProps {
   onDownloadDocument: (doc: VaultDocument) => void;
 }
 
+interface DisplayActivityItem {
+  id: string;
+  action: TaskActivityAction;
+  summary: string;
+  fromValue: string;
+  toValue: string;
+  actorName: string;
+  actorRole: string;
+  createdAt: unknown;
+  isSynthetic?: boolean;
+}
+
+function getActivityMeta(action: TaskActivityAction): {
+  label: string;
+  icon: typeof History;
+  iconClass: string;
+  surfaceClass: string;
+} {
+  switch (action) {
+    case 'created':
+      return {
+        label: 'Created',
+        icon: PlusCircle,
+        iconClass: 'text-[#1B4332] bg-[#F4F8F5] border-[#C9DDD0]',
+        surfaceClass: 'bg-[#FBF9F4] border-[#E4DFD3]',
+      };
+    case 'completed':
+      return {
+        label: 'Completed',
+        icon: CheckCircle2,
+        iconClass: 'text-[#1B5E3A] bg-[#ECFDF3] border-[#ABEFC6]',
+        surfaceClass: 'bg-[#ECFDF3]/55 border-[#ABEFC6]',
+      };
+    case 'reopened':
+      return {
+        label: 'Reopened',
+        icon: RotateCcw,
+        iconClass: 'text-[#B45309] bg-[#FFFBEB] border-[#FDE68A]',
+        surfaceClass: 'bg-[#FFFDF7] border-[#E7D8B1]',
+      };
+    case 'category_moved':
+      return {
+        label: 'Category Move',
+        icon: FolderKanban,
+        iconClass: 'text-[#1B4332] bg-[#F4EFE4] border-[#D7CFC0]',
+        surfaceClass: 'bg-[#FBF9F4] border-[#E4DFD3]',
+      };
+    case 'status_changed':
+      return {
+        label: 'Status Update',
+        icon: Clock,
+        iconClass: 'text-[#1B4332] bg-[#F4EFE4] border-[#D7CFC0]',
+        surfaceClass: 'bg-[#FBF9F4] border-[#E4DFD3]',
+      };
+    case 'priority_changed':
+      return {
+        label: 'Priority',
+        icon: Flag,
+        iconClass: 'text-[#9C7832] bg-[#FFFDF7] border-[#E7D8B1]',
+        surfaceClass: 'bg-[#FFFDF7] border-[#E7D8B1]',
+      };
+    case 'stage_changed':
+      return {
+        label: 'Stage Move',
+        icon: Milestone,
+        iconClass: 'text-[#1B4332] bg-[#F4EFE4] border-[#D7CFC0]',
+        surfaceClass: 'bg-[#FBF9F4] border-[#E4DFD3]',
+      };
+    case 'notes_updated':
+      return {
+        label: 'Executor Notes',
+        icon: FileEdit,
+        iconClass: 'text-[#4F5B54] bg-[#FBF9F4] border-[#E4DFD3]',
+        surfaceClass: 'bg-[#FBF9F4] border-[#E4DFD3]',
+      };
+    case 'due_date_changed':
+      return {
+        label: 'Due Date',
+        icon: Calendar,
+        iconClass: 'text-[#4F5B54] bg-[#FBF9F4] border-[#E4DFD3]',
+        surfaceClass: 'bg-[#FBF9F4] border-[#E4DFD3]',
+      };
+    case 'reminder_updated':
+      return {
+        label: 'Reminder',
+        icon: Bell,
+        iconClass: 'text-[#9C7832] bg-[#FFFDF7] border-[#E7D8B1]',
+        surfaceClass: 'bg-[#FBF9F4] border-[#E4DFD3]',
+      };
+    case 'prerequisites_updated':
+      return {
+        label: 'Dependencies',
+        icon: GitBranch,
+        iconClass: 'text-[#1B4332] bg-[#F4EFE4] border-[#D7CFC0]',
+        surfaceClass: 'bg-[#FBF9F4] border-[#E4DFD3]',
+      };
+    case 'comment_added':
+      return {
+        label: 'Discussion',
+        icon: MessageSquare,
+        iconClass: 'text-[#1B4332] bg-[#F4F8F5] border-[#C9DDD0]',
+        surfaceClass: 'bg-[#FBF9F4] border-[#E4DFD3]',
+      };
+    case 'document_attached':
+      return {
+        label: 'Document Vault',
+        icon: Paperclip,
+        iconClass: 'text-[#1B4332] bg-[#F4F8F5] border-[#C9DDD0]',
+        surfaceClass: 'bg-[#FBF9F4] border-[#E4DFD3]',
+      };
+    case 'edited':
+    default:
+      return {
+        label: 'Task Edit',
+        icon: Pencil,
+        iconClass: 'text-[#4F5B54] bg-[#FBF9F4] border-[#E4DFD3]',
+        surfaceClass: 'bg-[#FBF9F4] border-[#E4DFD3]',
+      };
+  }
+}
+
 export function TaskInspector({
   task,
   allTasks,
   comments,
+  activities,
   currentUserUid,
   linkedDocs,
   canEdit,
@@ -96,6 +231,9 @@ export function TaskInspector({
   onPreviewDocument,
   onDownloadDocument,
 }: TaskInspectorProps) {
+  const [activeTab, setActiveTab] = useState<'details' | 'activity'>('details');
+  const [activityNewestFirst, setActivityNewestFirst] = useState(false);
+
   const [notesDraft, setNotesDraft] = useState(task.executorNotes);
   const [savingNotes, setSavingNotes] = useState(false);
   const [notesSavedAt, setNotesSavedAt] = useState(false);
@@ -117,6 +255,10 @@ export function TaskInspector({
   const [savingCommentEdit, setSavingCommentEdit] = useState(false);
 
   useEffect(() => {
+    setActiveTab('details');
+  }, [task.id]);
+
+  useEffect(() => {
     setNotesDraft(task.executorNotes);
     setReminderDraft(task.reminderAt);
     setConfirmDelete(false);
@@ -127,6 +269,56 @@ export function TaskInspector({
     setCommentError('');
     setEditingCommentId(null);
   }, [task.id, task.executorNotes, task.reminderAt]);
+
+  const displayActivities = useMemo<DisplayActivityItem[]>(() => {
+    const items: DisplayActivityItem[] = activities.map((entry) => ({
+      id: entry.id,
+      action: entry.action,
+      summary: entry.summary,
+      fromValue: entry.fromValue,
+      toValue: entry.toValue,
+      actorName: entry.actorName,
+      actorRole: entry.actorRole,
+      createdAt: entry.createdAt,
+      isSynthetic: false,
+    }));
+
+    const hasCreated = items.some((item) => item.action === 'created');
+    if (!hasCreated && task.createdAt) {
+      items.push({
+        id: `baseline-created-${task.id}`,
+        action: 'created',
+        summary: `Task added to ${task.category}`,
+        fromValue: '',
+        toValue: task.category,
+        actorName: 'Estate Ledger',
+        actorRole: 'Baseline Record',
+        createdAt: task.createdAt,
+        isSynthetic: true,
+      });
+    }
+
+    const hasCompleted = items.some((item) => item.action === 'completed');
+    if (!hasCompleted && task.completed && task.completedAt) {
+      items.push({
+        id: `baseline-completed-${task.id}`,
+        action: 'completed',
+        summary: 'Marked task complete',
+        fromValue: 'Open',
+        toValue: 'Completed',
+        actorName: 'Estate Ledger',
+        actorRole: 'Baseline Record',
+        createdAt: task.completedAt,
+        isSynthetic: true,
+      });
+    }
+
+    return [...items].sort((a, b) => {
+      const aMs = getFirestoreTimestampMillis(a.createdAt) ?? Number.MAX_SAFE_INTEGER;
+      const bMs = getFirestoreTimestampMillis(b.createdAt) ?? Number.MAX_SAFE_INTEGER;
+      return activityNewestFirst ? bMs - aMs : aMs - bMs;
+    });
+  }, [activities, task.id, task.category, task.createdAt, task.completed, task.completedAt, activityNewestFirst]);
 
   const status = computeTaskStatus(task);
   const statusLabel =
@@ -301,8 +493,149 @@ export function TaskInspector({
         </button>
       </div>
 
+      {/* Tab Bar */}
+      <div
+        role="tablist"
+        aria-label="Task inspector sections"
+        className="px-5 border-b border-[#E4DFD3] bg-[#FBF9F4]/60 flex items-center gap-6 shrink-0"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'details'}
+          onClick={() => setActiveTab('details')}
+          className={`py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'details'
+              ? 'border-[#1B4332] text-[#1B4332]'
+              : 'border-transparent text-[#56635C] hover:text-[#1C2420]'
+          }`}
+        >
+          Details
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'activity'}
+          onClick={() => setActiveTab('activity')}
+          className={`inline-flex items-center gap-1.5 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'activity'
+              ? 'border-[#1B4332] text-[#1B4332]'
+              : 'border-transparent text-[#56635C] hover:text-[#1C2420]'
+          }`}
+        >
+          <History className="w-3.5 h-3.5" />
+          Activity
+          <span
+            className={`font-mono text-[11px] tabular-nums px-1.5 py-0.5 rounded border ${
+              activeTab === 'activity'
+                ? 'bg-[#ECFDF3] border-[#ABEFC6] text-[#1B4332]'
+                : 'bg-[#F4EFE4] border-[#E4DFD3] text-[#56635C]'
+            }`}
+          >
+            {displayActivities.length}
+          </span>
+        </button>
+      </div>
+
       {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-6">
+      {activeTab === 'activity' ? (
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E4DFD3]">
+            <div>
+              <h3 className="text-xs font-semibold text-[#1C2420]">
+                Chronological Audit Trail
+              </h3>
+              <p className="text-[11px] text-[#56635C] mt-0.5">
+                Immutable history of status updates, category moves, edits, notes, and attachments.
+              </p>
+            </div>
+            {displayActivities.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setActivityNewestFirst((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-[#4F5B54] hover:text-[#1C2420] bg-[#FBF9F4] hover:bg-[#F4EFE4] border border-[#E4DFD3] rounded-md shrink-0 cursor-pointer whitespace-nowrap"
+              >
+                <Clock className="w-3 h-3" />
+                {activityNewestFirst ? 'Latest first' : 'Chronological'}
+              </button>
+            )}
+          </div>
+
+          {displayActivities.length === 0 ? (
+            <div className="p-5 bg-[#FBF9F4] border border-[#E4DFD3] rounded-lg text-center space-y-1.5">
+              <History className="w-5 h-5 text-[#78827B] mx-auto" />
+              <div className="text-xs font-semibold text-[#1C2420]">
+                No recorded changes yet
+              </div>
+              <p className="text-[11px] text-[#56635C] leading-relaxed">
+                Completion updates, category moves, priority changes, notes, and attached files will be logged here in chronological order.
+              </p>
+            </div>
+          ) : (
+            <div className="relative pl-4 space-y-3">
+              <div
+                aria-hidden="true"
+                className="absolute left-[11px] top-3 bottom-3 w-px bg-[#E4DFD3]"
+              />
+              {displayActivities.map((entry) => {
+                const meta = getActivityMeta(entry.action);
+                const ActionIcon = meta.icon;
+                const hasDiff = Boolean(entry.fromValue || entry.toValue);
+                return (
+                  <div key={entry.id} className="relative flex items-start gap-3">
+                    <span
+                      aria-hidden="true"
+                      className={`relative z-10 -ml-4 w-6 h-6 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${meta.iconClass}`}
+                    >
+                      <ActionIcon className="w-3.5 h-3.5" />
+                    </span>
+
+                    <div className={`flex-1 min-w-0 rounded-lg border p-3 space-y-1.5 ${meta.surfaceClass}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-[#56635C]">
+                          {meta.label}
+                        </span>
+                        <span className="text-[11px] font-mono text-[#78827B] tabular-nums text-right shrink-0">
+                          {formatFirestoreTimestamp(entry.createdAt)}
+                        </span>
+                      </div>
+
+                      <p className="text-xs font-medium text-[#1C2420] leading-snug break-words">
+                        {entry.summary}
+                      </p>
+
+                      {hasDiff && (
+                        <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 bg-white border border-[#E4DFD3] rounded text-[11px] text-[#4F5B54]">
+                          {entry.fromValue && (
+                            <span className="text-[#78827B] line-through break-all">
+                              {entry.fromValue}
+                            </span>
+                          )}
+                          {entry.fromValue && entry.toValue && (
+                            <ArrowRight className="w-3 h-3 text-[#78827B] shrink-0" />
+                          )}
+                          {entry.toValue && (
+                            <span className="font-medium text-[#1B4332] break-all">
+                              {entry.toValue}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#56635C]">
+                        <span className="font-medium text-[#1C2420]">{entry.actorName}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{entry.actorRole}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto p-5 space-y-6">
         {/* Completion & Actions Row */}
         <div className="space-y-2.5 pb-4 border-b border-[#E4DFD3]">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1078,7 +1411,8 @@ export function TaskInspector({
             )}
           </div>
         )}
-      </div>
+        </div>
+      )}
     </div>
   );
 

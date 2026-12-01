@@ -176,6 +176,27 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidTaskActivity(data) {
+      return data.keys().hasAll(['id', 'estateId', 'taskId', 'ownerId', 'actorUid', 'actorName', 'actorRole', 'action', 'summary', 'fromValue', 'toValue', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'estateId', 'taskId', 'ownerId', 'actorUid', 'actorName', 'actorRole', 'action', 'summary', 'fromValue', 'toValue', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.estateId) &&
+        isValidId(data.taskId) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.actorUid) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 60 &&
+        data.action in [
+          'created', 'completed', 'reopened', 'category_moved', 'status_changed',
+          'priority_changed', 'stage_changed', 'notes_updated', 'due_date_changed',
+          'reminder_updated', 'prerequisites_updated', 'edited', 'comment_added', 'document_attached'
+        ] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
+        data.fromValue is string && data.fromValue.size() <= 160 &&
+        data.toValue is string && data.toValue.size() <= 160 &&
+        data.createdAt is timestamp;
+    }
+
     function isValidVaultDocument(data) {
       return data.keys().hasAll(['id', 'estateId', 'ownerId', 'name', 'mimeType', 'sizeBytes', 'sha256', 'category', 'taskId', 'notes', 'chunkCount', 'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['id', 'estateId', 'ownerId', 'name', 'mimeType', 'sizeBytes', 'sha256', 'category', 'taskId', 'notes', 'chunkCount', 'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt']) &&
@@ -414,13 +435,63 @@ service cloud.firestore {
             existing().authorUid == request.auth.uid &&
             canAccessTask(estateId, taskId) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'body', 'updatedAt']);
-          allow delete: if isVerifiedUser() &&
+            allow delete: if isVerifiedUser() &&
             isValidId(estateId) &&
             isValidId(taskId) &&
             isValidId(commentId) &&
             canAccessTask(estateId, taskId) && (
               existing().authorUid == request.auth.uid || isEstateOwner(estateId)
             );
+        }
+
+        // --- Task Activity Audit Subcollection (Immutable) ---
+        match /activity/{activityId} {
+          allow get: if isValidId(estateId) && isValidId(taskId) && isValidId(activityId) && canAccessTask(estateId, taskId);
+          allow list: if isSignedIn() &&
+            resource.data.estateId == estateId &&
+            resource.data.taskId == taskId && (
+              resource.data.ownerId == request.auth.uid ||
+              (
+                isEstateMember(estateId) && (
+                  getMemberData(estateId).taskIds.size() == 0 ||
+                  taskId in getMemberData(estateId).taskIds
+                )
+              )
+            );
+          allow create: if isVerifiedUser() &&
+            isValidId(estateId) &&
+            isValidId(taskId) &&
+            isValidId(activityId) &&
+            isValidTaskActivity(incoming()) &&
+            incoming().id == activityId &&
+            incoming().estateId == estateId &&
+            incoming().taskId == taskId &&
+            incoming().actorUid == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            (
+              exists(/databases/$(database)/documents/estates/$(estateId)/tasks/$(taskId)) ||
+              existsAfter(/databases/$(database)/documents/estates/$(estateId)/tasks/$(taskId))
+            ) &&
+            (
+              (
+                exists(/databases/$(database)/documents/estates/$(estateId)/tasks/$(taskId)) &&
+                incoming().ownerId == get(/databases/$(database)/documents/estates/$(estateId)/tasks/$(taskId)).data.ownerId
+              ) ||
+              (
+                existsAfter(/databases/$(database)/documents/estates/$(estateId)/tasks/$(taskId)) &&
+                incoming().ownerId == getAfter(/databases/$(database)/documents/estates/$(estateId)/tasks/$(taskId)).data.ownerId
+              )
+            ) &&
+            (
+              canEditTask(estateId, taskId) ||
+              (incoming().action == 'comment_added' && canAccessTask(estateId, taskId))
+            );
+          allow update: if false;
+          allow delete: if isVerifiedUser() &&
+            isValidId(estateId) &&
+            isValidId(taskId) &&
+            isValidId(activityId) &&
+            isEstateOwner(estateId);
         }
       }
 
